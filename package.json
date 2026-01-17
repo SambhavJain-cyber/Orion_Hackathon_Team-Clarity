@@ -2,7 +2,6 @@
   "name": "timetable-generator",
   "version": "1.0.0",
   "description": "Advanced Timetable Generator with CSV Management and Live Scheduling",
-
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -12,9 +11,10 @@
   },
   "dependencies": {
     "express": "^4.18.2",
+    "googleapis": "^170.1.0",
+    "lucide-react": "^0.263.1",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "lucide-react": "^0.263.1"
+    "react-dom": "^18.2.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.15",

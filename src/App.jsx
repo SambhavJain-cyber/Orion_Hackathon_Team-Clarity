@@ -4,11 +4,13 @@ import LoginPage from './LoginPage';
 import AdminDashboard from './AdminDashboard';
 import StudentDashboard from './StudentDashboard';
 import FacultyDashboard from './FacultyDashboard';
+import GoogleCalendarModal from './GoogleCalendarModal';
 
 export default function App() {
   console.log('App component loaded');
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [showGoogleModal, setShowGoogleModal] = useState(false);
 
   useEffect(() => {
     // Check if user is already logged in (stored in localStorage)
@@ -16,6 +18,10 @@ export default function App() {
     if (storedUser) {
       try {
         setUser(JSON.parse(storedUser));
+        const dismissed = localStorage.getItem('googleCalendarModalDismissed');
+        if (!dismissed) {
+          setShowGoogleModal(true);
+        }
       } catch (error) {
         console.error('Error parsing stored user data:', error);
         localStorage.removeItem('currentUser');
@@ -28,11 +34,25 @@ export default function App() {
     console.log('Login attempt with data:', userData);
     setUser(userData);
     localStorage.setItem('currentUser', JSON.stringify(userData));
+    const dismissed = localStorage.getItem('googleCalendarModalDismissed');
+    if (!dismissed) {
+      setShowGoogleModal(true);
+    }
   };
 
   const handleLogout = () => {
     setUser(null);
     localStorage.removeItem('currentUser');
+    setShowGoogleModal(false);
+  };
+
+  const handleCloseGoogleModal = () => {
+    setShowGoogleModal(false);
+  };
+
+  const handleDontShowGoogleModal = () => {
+    localStorage.setItem('googleCalendarModalDismissed', 'true');
+    setShowGoogleModal(false);
   };
 
   if (isLoading) {
@@ -50,24 +70,28 @@ export default function App() {
     return <LoginPage onLogin={handleLogin} />;
   }
 
-  // Route to appropriate dashboard based on user role
+  let dashboard = null;
+
   try {
     switch (user.role) {
       case 'admin':
-        return <AdminDashboard user={user} onLogout={handleLogout} />;
+        dashboard = <AdminDashboard user={user} onLogout={handleLogout} />;
+        break;
       case 'student':
-        return <StudentDashboard user={user} onLogout={handleLogout} />;
+        dashboard = <StudentDashboard user={user} onLogout={handleLogout} />;
+        break;
       case 'faculty':
-        return <FacultyDashboard user={user} onLogout={handleLogout} />;
+        dashboard = <FacultyDashboard user={user} onLogout={handleLogout} />;
+        break;
       default:
         console.error('Unknown user role:', user.role);
-        handleLogout(); // Logout user with invalid role
-        return <LoginPage onLogin={handleLogin} />;
+        handleLogout();
+        dashboard = <LoginPage onLogin={handleLogin} />;
     }
   } catch (error) {
     console.error('Error rendering dashboard:', error);
     handleLogout();
-    return (
+    dashboard = (
       <div className="min-h-screen bg-red-50 flex items-center justify-center">
         <div className="text-center">
           <h1 className="text-xl font-semibold text-red-600 mb-2">Application Error</h1>
@@ -82,4 +106,15 @@ export default function App() {
       </div>
     );
   }
+
+  return (
+    <>
+      {dashboard}
+      <GoogleCalendarModal
+        open={showGoogleModal}
+        onClose={handleCloseGoogleModal}
+        onDontShowAgain={handleDontShowGoogleModal}
+      />
+    </>
+  );
 }

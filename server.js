@@ -9,6 +9,12 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const {
+  syncScheduleToGoogleCalendar,
+  getGoogleCalendarStatus,
+  isGoogleCalendarConfigured
+} = require("./integrations/googleCalendar");
+
 const app = express();
 app.use(express.json({ limit: "10mb" }));
 
@@ -185,7 +191,7 @@ app.post("/api/save-csv", (req, res) => {
 
 // Save schedule JSON + create per-batch CSV exports.
 // Expects body: { schedule: { "<batch>-<day>-<period>": { lesson, teacherId, roomId, slot } }, config: { days:[], periods:[], lunchPeriods:[] } }
-app.post("/api/save-schedule", (req, res) => {
+app.post("/api/save-schedule", async (req, res) => {
   const { schedule, config } = req.body;
   if (!schedule) return res.status(400).json({ ok: false, error: "schedule required" });
   const schedulePath = path.join(EXPORT_DIR, "schedule.json");
@@ -228,7 +234,19 @@ app.post("/api/save-schedule", (req, res) => {
       fs.writeFileSync(path.join(EXPORT_DIR, fileName), csv, "utf8");
     }
   }
-  return res.json({ ok: true, path: schedulePath });
+
+  let googleSync = null;
+  const shouldSync = Boolean(req.body.syncGoogleCalendar || process.env.GOOGLE_CALENDAR_AUTO_SYNC === "true");
+  if (shouldSync && isGoogleCalendarConfigured()) {
+    try {
+      const data = getData();
+      googleSync = await syncScheduleToGoogleCalendar({ schedule, config, data });
+    } catch (error) {
+      googleSync = { ok: false, error: error.message };
+    }
+  }
+
+  return res.json({ ok: true, path: schedulePath, google: googleSync });
 });
 
 // get saved schedule if any
@@ -237,6 +255,33 @@ app.get("/api/schedule", (req, res) => {
   if (!fs.existsSync(schedulePath)) return res.json({ schedule: null });
   const j = JSON.parse(fs.readFileSync(schedulePath, "utf8"));
   return res.json(j);
+});
+
+app.post("/api/google-calendar-sync", async (req, res) => {
+  if (!isGoogleCalendarConfigured()) {
+    return res.status(400).json({ ok: false, error: "Google Calendar is not configured on the server" });
+  }
+
+  const { schedule, config } = req.body || {};
+  if (!schedule || typeof schedule !== "object") {
+    return res.status(400).json({ ok: false, error: "schedule payload required" });
+  }
+
+  try {
+    const data = getData();
+    const result = await syncScheduleToGoogleCalendar({ schedule, config: config || {}, data });
+    if (!result.ok) {
+      return res.status(500).json({ ok: false, error: result.error || result.reason || "Failed to sync with Google Calendar" });
+    }
+    return res.json({ ok: true, result });
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+app.get("/api/google-calendar/status", (req, res) => {
+  const status = getGoogleCalendarStatus();
+  res.json(status);
 });
 
 const PORT = process.env.PORT || 3001;

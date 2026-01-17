@@ -10,6 +10,7 @@ A comprehensive web-based timetable generator with modern UI/UX, CSV data manage
 - **Live Timetable Management** - Cancel classes and get intelligent rescheduling suggestions
 - **Modern UI/UX** - Clean, responsive interface with dark mode support
 - **Multi-batch Support** - Generate timetables for multiple batches simultaneously
+- **Google Calendar Sync (optional)** - Push timetables directly to a shared calendar using a service account
 
 ### 📊 Smart Scheduling Constraints
 1. **High-credit subjects prioritized in morning slots** (configurable threshold)
@@ -109,6 +110,15 @@ CSB,BTech CS - B
 ### 4. Export Options
 - **Download CSV**: Direct download to your computer
 - **Save to Server**: Save and export server-side CSVs to `exports/` directory
+- **Sync to Google Calendar**: Push all scheduled sessions to a shared Google Calendar (requires configuration)
+
+When any user logs in, a pop-up highlights the Google Calendar connection status and links back to these setup steps, keeping the team aware of whether sync is active.
+
+### 5. Google Calendar Integration (Optional)
+1. Configure the backend credentials (see below)
+2. Click **Sync Google Calendar** from Quick Actions or enable **Auto-sync** before saving
+3. Check the activity log for sync results (inserted / updated / removed events)
+4. On every login, a pop-up will remind administrators and faculty whether Calendar sync is connected and provides a quick link to this guide.
 
 ## Configuration
 
@@ -132,6 +142,24 @@ periods: [
 - **Lunch Periods**: Periods 4-5 (12:00-2:00 PM)
 - **Max Consecutive Classes**: 2 per teacher
 - **Morning Priority Credits**: 3+ credit subjects preferred in morning
+
+### Google Calendar (Server) Environment Variables
+
+| Variable | Purpose | Notes |
+| --- | --- | --- |
+| `GOOGLE_CALENDAR_ID` | Target calendar ID (usually the calendar email) | Required |
+| `GOOGLE_CREDENTIALS_JSON` | Entire service account JSON (single-line) | One of the credential options |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to a service account JSON file | Alternative to above |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email address | Use with `GOOGLE_SERVICE_ACCOUNT_KEY` |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | Private key (use `\n` for newlines) | Use with `GOOGLE_SERVICE_ACCOUNT_EMAIL` |
+| `GOOGLE_CALENDAR_TIMEZONE` | Calendar timezone (e.g. `Asia/Kolkata`) | Optional, default `UTC` |
+| `GOOGLE_CALENDAR_START_DATE` | Monday of the first timetable week (`YYYY-MM-DD`) | Optional (defaults to upcoming Monday) |
+| `GOOGLE_CALENDAR_REPEAT_WEEKS` | Override number of weekly recurrences | Optional (defaults to timetable config) |
+| `GOOGLE_CALENDAR_AUTO_SYNC` | Set to `true` to sync automatically on every save | Optional |
+
+> **Important:** Share the target calendar with the service account (`client_email`) and grant at least *Make changes to events* permission.
+
+Front-end users can manually trigger a sync or enable auto-sync from the dashboard once the server is configured.
 
 ## File Structure
 
@@ -161,6 +189,8 @@ timetable3/
 - `POST /api/pending-action` - Approve/reject pending requests
 - `POST /api/save-schedule` - Save timetable and export CSVs
 - `GET /api/schedule` - Get saved timetable
+- `POST /api/google-calendar-sync` - Push the current schedule to Google Calendar
+- `GET /api/google-calendar/status` - Check whether Google Calendar integration is configured
 
 ## Troubleshooting
 
@@ -183,6 +213,7 @@ timetable3/
 **Export not working**:
 - For local downloads, check browser's download settings
 - For server exports, check the `exports/` directory
+- For Google Calendar sync, ensure credentials are loaded and the calendar is shared with the service account; review the activity log for error messages
 
 ### Development
 

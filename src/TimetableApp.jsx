@@ -81,6 +81,9 @@ export default function TimetableApp() {
   const [rescheduleOptions, setRescheduleOptions] = useState([]);
   const [swapOptions, setSwapOptions] = useState([]);
   const [swappingSlot, setSwappingSlot] = useState(null);
+  const [googleStatus, setGoogleStatus] = useState({ configured: false, loading: true, reason: null });
+  const [isSyncingGoogle, setIsSyncingGoogle] = useState(false);
+  const [autoSyncGoogle, setAutoSyncGoogle] = useState(false);
 
   function appendLog(msg, type = "info") {
     const timestamp = new Date().toLocaleTimeString();
@@ -97,6 +100,7 @@ export default function TimetableApp() {
     fetchData();
     fetchPending();
     fetchSavedSchedule();
+    fetchGoogleCalendarStatus();
     
     // Apply dark mode class
     if (darkMode) {
@@ -105,6 +109,12 @@ export default function TimetableApp() {
       document.documentElement.classList.remove('dark');
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!googleStatus.configured && autoSyncGoogle) {
+      setAutoSyncGoogle(false);
+    }
+  }, [googleStatus.configured, autoSyncGoogle]);
 
   // API Functions
   async function fetchData() {
@@ -144,6 +154,20 @@ export default function TimetableApp() {
     }
   }
 
+  async function fetchGoogleCalendarStatus() {
+    try {
+      const res = await fetch(`${API_PREFIX}/google-calendar/status`);
+      if (!res.ok) {
+        throw new Error(`Status ${res.status}`);
+      }
+      const status = await res.json();
+      setGoogleStatus({ ...status, loading: false });
+    } catch (error) {
+      setGoogleStatus({ configured: false, loading: false, reason: error.message });
+      appendLog("Google Calendar status check failed: " + error.message, "warning");
+    }
+  }
+
   async function saveScheduleToServer() {
     if (!schedule) {
       appendLog("No schedule to save.", "warning");
@@ -153,16 +177,55 @@ export default function TimetableApp() {
       const res = await fetch(`${API_PREFIX}/save-schedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ schedule, config })
+        body: JSON.stringify({ schedule, config, syncGoogleCalendar: autoSyncGoogle })
       });
       const j = await res.json();
       if (j.ok) {
         appendLog("Schedule saved and CSVs exported successfully!", "success");
+        if (j.google && j.google.ok) {
+          appendLog(`Google Calendar synced: ${j.google.total} events processed (inserted: ${j.google.inserted}, updated: ${j.google.updated}, removed: ${j.google.removed}).`, "success");
+        } else if (j.google && !j.google.skipped) {
+          appendLog("Google Calendar sync failed: " + (j.google.error || j.google.reason || "Unknown error"), "error");
+        } else if (autoSyncGoogle && j.google && j.google.skipped) {
+          appendLog("Google Calendar sync skipped: " + (j.google.reason || "Integration not ready"), "warning");
+        }
       } else {
         appendLog("Error saving schedule: " + j.error, "error");
       }
     } catch (e) {
       appendLog("Network error saving schedule: " + e.message, "error");
+    }
+  }
+
+  async function syncGoogleCalendar() {
+    if (!schedule) {
+      appendLog("No schedule to sync.", "warning");
+      return;
+    }
+    if (!googleStatus.configured) {
+      appendLog("Google Calendar is not configured on the server.", "warning");
+      return;
+    }
+
+    setIsSyncingGoogle(true);
+    try {
+      const res = await fetch(`${API_PREFIX}/google-calendar-sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ schedule, config })
+      });
+      const j = await res.json();
+      if (j.ok) {
+        const result = j.result;
+        appendLog(`Google Calendar synced successfully. Events processed: ${result.total} (inserted: ${result.inserted}, updated: ${result.updated}, removed: ${result.removed}).`, "success");
+      } else {
+        appendLog("Google Calendar sync failed: " + (j.error || "Unknown error"), "error");
+      }
+    } catch (error) {
+      appendLog("Google Calendar sync error: " + error.message, "error");
+    } finally {
+      setIsSyncingGoogle(false);
+      fetchGoogleCalendarStatus();
     }
   }
 
@@ -1112,6 +1175,24 @@ export default function TimetableApp() {
                     <Download className="w-4 h-4 mr-2" />
                     Save to Server
                   </button>
+
+                  <button
+                    onClick={syncGoogleCalendar}
+                    disabled={!schedule || !googleStatus.configured || isSyncingGoogle}
+                    className="inline-flex items-center px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white font-medium rounded-lg transition-colors"
+                  >
+                    {isSyncingGoogle ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                        Syncing...
+                      </>
+                    ) : (
+                      <>
+                        <Calendar className="w-4 h-4 mr-2" />
+                        Sync Google Calendar
+                      </>
+                    )}
+                  </button>
                   
                   <button
                     onClick={() => downloadScheduleCSV()}
@@ -1130,6 +1211,28 @@ export default function TimetableApp() {
                     Refresh Data
                   </button>
                 </div>
+
+                {googleStatus.loading ? (
+                  <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">Checking Google Calendar integration...</p>
+                ) : googleStatus.configured ? (
+                  <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <label className="inline-flex items-center text-sm text-gray-700 dark:text-gray-200">
+                      <input
+                        type="checkbox"
+                        className="mr-2 h-4 w-4"
+                        checked={autoSyncGoogle}
+                        onChange={(e) => setAutoSyncGoogle(e.target.checked)}
+                      />
+                      Auto-sync to Google Calendar whenever you save to the server
+                    </label>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">Calendar ID: {googleStatus.calendarId || "Configured"}</span>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-yellow-700 dark:text-yellow-300">
+                    Google Calendar integration isn&apos;t configured on the server yet. Add credentials to enable sync
+                    {googleStatus.reason ? ` (${googleStatus.reason})` : ""}.
+                  </p>
+                )}
               </div>
 
               {/* Activity Log */}
