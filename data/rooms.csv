@@ -1,0 +1,10 @@
+id,name,type,capacity
+LR-12,Lecture Room 12,theory,60
+LR-13,Lecture Room 13,theory,60
+LR-14,Lecture Room 14,theory,50
+LR-15,Lecture Room 15,theory,50
+DSA-LAB,DSA Laboratory,lab,30
+DCCA-LAB,Digital Circuits Lab,lab,30
+BEEE-LAB,Electrical Lab,lab,25
+PHYSICS-LAB,Physics Lab,lab,25
+DBMS-LAB,Database Lab,lab,35

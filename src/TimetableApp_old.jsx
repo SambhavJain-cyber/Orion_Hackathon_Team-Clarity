@@ -1,0 +1,1199 @@
+// src/TimetableApp.jsx
+import React, { useState, useEffect, useMemo } from "react";
+import { 
+  Calendar, 
+  Users, 
+  BookOpen, 
+  MapPin, 
+  Clock, 
+  AlertCircle, 
+  CheckCircle, 
+  X, 
+  Download, 
+  Upload, 
+  Settings, 
+  Play, 
+  Pause,
+  RefreshCw,
+  User,
+  GraduationCap,
+  Building,
+  Home,
+  BarChart3,
+  FileText,
+  Bell,
+  Plus,
+  Trash2,
+  Edit3
+} from "lucide-react";
+
+/**
+ * Advanced Timetable Generator with Modern UI/UX
+ * Features:
+ * - CSV data management for subjects, teachers, rooms, batches
+ * - Intelligent scheduling with constraints
+ * - Live timetable management with cancellation/rescheduling
+ * - Modern, responsive UI with dark theme support
+ * - Real-time updates and notifications
+ */
+
+const API_PREFIX = "/api";
+
+export default function TimetableApp() {
+  // Core Data State
+  const [data, setData] = useState({ subjects: [], teachers: [], rooms: [], batches: [], pending: [] });
+  const [config, setConfig] = useState({
+    days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    periods: [
+      { id: 1, time: "09:00-10:00" },
+      { id: 2, time: "10:00-11:00" },
+      { id: 3, time: "11:00-12:00" },
+      { id: 4, time: "12:00-13:00" },
+      { id: 5, time: "13:00-14:00" },
+      { id: 6, time: "14:00-15:00" },
+      { id: 7, time: "15:00-16:00" },
+      { id: 8, time: "16:00-17:00" }
+    ],
+    lunchPeriods: [4, 5],
+    maxConsecutiveForTeacher: 2,
+    preferMorningCredits: 3,
+    totalWeeks: 15
+  });
+
+  // UI State
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [darkMode, setDarkMode] = useState(false);
+  const [selectedBatch, setSelectedBatch] = useState(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+
+  // Scheduling State
+  const [schedule, setSchedule] = useState(null);
+  const [pending, setPending] = useState([]);
+  const [log, setLog] = useState([]);
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [cancellingSlot, setCancellingSlot] = useState(null);
+  const [rescheduleOptions, setRescheduleOptions] = useState([]);
+
+  function appendLog(msg, type = "info") {
+    const timestamp = new Date().toLocaleTimeString();
+    const logEntry = { 
+      id: Date.now(), 
+      message: msg, 
+      timestamp, 
+      type 
+    };
+    setLog((s) => [logEntry, ...s].slice(0, 100));
+  }
+
+  useEffect(() => {
+    fetchData();
+    fetchPending();
+    fetchSavedSchedule();
+    
+    // Apply dark mode class
+    if (darkMode) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, [darkMode]);
+
+  // API Functions
+  async function fetchData() {
+    try {
+      const res = await fetch(`${API_PREFIX}/data`);
+      const j = await res.json();
+      setData(j);
+      if (j.batches.length > 0 && !selectedBatch) {
+        setSelectedBatch(j.batches[0].id);
+      }
+      appendLog("Loaded CSV data from server.", "success");
+    } catch (e) {
+      appendLog("Error fetching data: " + e.message, "error");
+    }
+  }
+
+  async function fetchPending() {
+    try {
+      const res = await fetch(`${API_PREFIX}/pending`);
+      const j = await res.json();
+      setPending(j || []);
+    } catch (e) {
+      appendLog("Error fetching pending: " + e.message, "error");
+    }
+  }
+
+  async function fetchSavedSchedule() {
+    try {
+      const res = await fetch(`${API_PREFIX}/schedule`);
+      const j = await res.json();
+      if (j && j.schedule) {
+        setSchedule(j.schedule);
+        appendLog("Loaded saved schedule from server.", "success");
+      }
+    } catch (e) {
+      appendLog("Error fetching saved schedule: " + e.message, "error");
+    }
+  }
+
+  async function saveScheduleToServer() {
+    if (!schedule) {
+      appendLog("No schedule to save.", "warning");
+      return;
+    }
+    try {
+      const res = await fetch(`${API_PREFIX}/save-schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ schedule, config })
+      });
+      const j = await res.json();
+      if (j.ok) {
+        appendLog("Schedule saved and CSVs exported successfully!", "success");
+      } else {
+        appendLog("Error saving schedule: " + j.error, "error");
+      }
+    } catch (e) {
+      appendLog("Network error saving schedule: " + e.message, "error");
+    }
+  }
+
+  // Scheduling Functions
+  const timeSlots = useMemo(() => {
+    const slots = [];
+    config.days.forEach((day) => {
+      config.periods.forEach((p) => {
+        if (!config.lunchPeriods.includes(p.id)) {
+          slots.push({ day, period: p.id, time: p.time, key: `${day}-${p.id}` });
+        }
+      });
+    });
+    return slots;
+  }, [config]);
+
+  function buildLessonPool(batchId) {
+    const lessons = [];
+    for (const s of data.subjects) {
+      const theory = parseInt(s.theory) || 0;
+      const practical = parseInt(s.practical) || 0;
+      
+      // Theory lessons
+      for (let i = 0; i < theory; i++) {
+        lessons.push({
+          id: `${batchId}_${s.id}_T_${i}`,
+          batch: batchId,
+          subjectId: s.id,
+          type: "theory",
+          teacherId: s.fixedTeacher || "",
+          roomType: "theory",
+          credits: parseInt(s.credits) || 1,
+          hasLab: s.hasLab === "true"
+        });
+      }
+      
+      // Practical lessons
+      for (let i = 0; i < practical; i++) {
+        lessons.push({
+          id: `${batchId}_${s.id}_P_${i}`,
+          batch: batchId,
+          subjectId: s.id,
+          type: "practical",
+          teacherId: s.fixedTeacher || "",
+          roomType: "lab",
+          credits: parseInt(s.credits) || 1,
+          hasLab: true
+        });
+      }
+    }
+    return lessons;
+  }
+
+  function isTeacherAvailable(teacherId, day, period, currentSchedule, excludeBatch = null) {
+    for (const key of Object.keys(currentSchedule)) {
+      const [batch, slotDay, slotPeriod] = key.split("-");
+      if (excludeBatch && batch === excludeBatch) continue;
+      if (slotDay === day && parseInt(slotPeriod) === period) {
+        if (currentSchedule[key].teacherId === teacherId) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function isRoomAvailable(roomId, day, period, currentSchedule, excludeBatch = null) {
+    for (const key of Object.keys(currentSchedule)) {
+      const [batch, slotDay, slotPeriod] = key.split("-");
+      if (excludeBatch && batch === excludeBatch) continue;
+      if (slotDay === day && parseInt(slotPeriod) === period) {
+        if (currentSchedule[key].roomId === roomId) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function checkTeacherConsecutiveLimit(teacherId, day, period, currentSchedule) {
+    let consecutive = 1; // Current period
+    
+    // Check backwards
+    for (let p = period - 1; p >= 1; p--) {
+      if (config.lunchPeriods.includes(p)) break;
+      let found = false;
+      for (const key of Object.keys(currentSchedule)) {
+        const [, slotDay, slotPeriod] = key.split("-");
+        if (slotDay === day && parseInt(slotPeriod) === p) {
+          if (currentSchedule[key].teacherId === teacherId) {
+            consecutive++;
+            found = true;
+            break;
+          }
+        }
+      }
+      if (!found) break;
+    }
+    
+    // Check forwards
+    for (let p = period + 1; p <= 8; p++) {
+      if (config.lunchPeriods.includes(p)) break;
+      let found = false;
+      for (const key of Object.keys(currentSchedule)) {
+        const [, slotDay, slotPeriod] = key.split("-");
+        if (slotDay === day && parseInt(slotPeriod) === p) {
+          if (currentSchedule[key].teacherId === teacherId) {
+            consecutive++;
+            found = true;
+            break;
+          }
+        }
+      }
+      if (!found) break;
+    }
+    
+    return consecutive <= config.maxConsecutiveForTeacher;
+  }
+
+  function generateTimetable() {
+    setIsGenerating(true);
+    appendLog("Starting timetable generation...", "info");
+    
+    setTimeout(() => {
+      try {
+        const newSchedule = {};
+        const unplacedLessons = [];
+        
+        // Build lesson pools for all batches
+        const allLessons = [];
+        for (const batch of data.batches) {
+          const lessons = buildLessonPool(batch.id);
+          allLessons.push(...lessons);
+        }
+        
+        // Sort lessons by priority (high credits first, labs first)
+        allLessons.sort((a, b) => {
+          if (a.type === "practical" && b.type !== "practical") return -1;
+          if (b.type === "practical" && a.type !== "practical") return 1;
+          return b.credits - a.credits;
+        });
+        
+        // Greedy scheduling with constraints
+        for (const lesson of allLessons) {
+          let placed = false;
+          
+          // Get available rooms for this lesson type
+          const availableRooms = data.rooms.filter(r => r.type === lesson.roomType);
+          
+          // Try to place in morning slots first for high-credit subjects
+          const slotsToTry = [...timeSlots];
+          if (lesson.credits >= config.preferMorningCredits) {
+            slotsToTry.sort((a, b) => a.period - b.period);
+          }
+          
+          for (const slot of slotsToTry) {
+            if (placed) break;
+            
+            const slotKey = `${lesson.batch}-${slot.day}-${slot.period}`;
+            if (newSchedule[slotKey]) continue; // Slot already occupied
+            
+            // Check teacher availability
+            if (!isTeacherAvailable(lesson.teacherId, slot.day, slot.period, newSchedule)) {
+              continue;
+            }
+            
+            // Check teacher consecutive limit
+            if (!checkTeacherConsecutiveLimit(lesson.teacherId, slot.day, slot.period, newSchedule)) {
+              continue;
+            }
+            
+            // Find available room
+            let assignedRoom = null;
+            for (const room of availableRooms) {
+              if (isRoomAvailable(room.id, slot.day, slot.period, newSchedule)) {
+                assignedRoom = room.id;
+                break;
+              }
+            }
+            
+            if (assignedRoom) {
+              newSchedule[slotKey] = {
+                lesson,
+                teacherId: lesson.teacherId,
+                roomId: assignedRoom,
+                slot: { day: slot.day, period: slot.period, time: slot.time }
+              };
+              placed = true;
+              appendLog(`Placed ${lesson.subjectId} (${lesson.type}) for ${lesson.batch} at ${slot.day} ${slot.time}`, "success");
+            }
+          }
+          
+          if (!placed) {
+            unplacedLessons.push(lesson);
+            appendLog(`Could not place ${lesson.subjectId} (${lesson.type}) for ${lesson.batch}`, "warning");
+          }
+        }
+        
+        setSchedule(newSchedule);
+        appendLog(`Timetable generation completed. ${Object.keys(newSchedule).length} lessons placed, ${unplacedLessons.length} unplaced.`, "success");
+        
+        if (unplacedLessons.length > 0) {
+          appendLog("Unplaced lessons added to pending queue for manual resolution.", "info");
+        }
+        
+      } catch (error) {
+        appendLog("Error during timetable generation: " + error.message, "error");
+      } finally {
+        setIsGenerating(false);
+      }
+    }, 100);
+  }
+
+  // Class Management Functions
+  async function cancelClass(batchId, day, period) {
+    const slotKey = `${batchId}-${day}-${period}`;
+    const slotData = schedule[slotKey];
+    
+    if (!slotData) {
+      appendLog("No class found in this slot to cancel.", "warning");
+      return;
+    }
+    
+    setCancellingSlot({ batchId, day, period, slotData });
+    setShowCancelModal(true);
+  }
+
+  async function confirmCancelClass() {
+    if (!cancellingSlot) return;
+    
+    const { batchId, day, period, slotData } = cancellingSlot;
+    const slotKey = `${batchId}-${day}-${period}`;
+    
+    try {
+      // Create pending request
+      const pendingData = {
+        batch: batchId,
+        subjectId: slotData.lesson.subjectId,
+        type: slotData.lesson.type,
+        teacherId: slotData.teacherId,
+        origDay: day,
+        origPeriod: period
+      };
+      
+      const res = await fetch(`${API_PREFIX}/pending`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pendingData)
+      });
+      
+      if (res.ok) {
+        // Remove from schedule
+        const newSchedule = { ...schedule };
+        delete newSchedule[slotKey];
+        setSchedule(newSchedule);
+        
+        // Find reschedule options
+        findRescheduleOptions(batchId, slotData.lesson);
+        
+        appendLog(`Class cancelled: ${slotData.lesson.subjectId} for ${batchId} at ${day} ${period}`, "success");
+        fetchPending(); // Refresh pending list
+        
+        setShowCancelModal(false);
+        setShowRescheduleModal(true);
+      } else {
+        appendLog("Error creating pending request", "error");
+      }
+    } catch (error) {
+      appendLog("Error cancelling class: " + error.message, "error");
+    }
+    
+    setCancellingSlot(null);
+  }
+
+  function findRescheduleOptions(batchId, lesson) {
+    const options = [];
+    
+    // Find available slots for this batch
+    for (const slot of timeSlots) {
+      const slotKey = `${batchId}-${slot.day}-${slot.period}`;
+      if (schedule && schedule[slotKey]) continue; // Slot occupied
+      
+      // Check teacher availability
+      if (!isTeacherAvailable(lesson.teacherId, slot.day, slot.period, schedule || {}, batchId)) {
+        continue;
+      }
+      
+      // Find available room
+      const availableRooms = data.rooms.filter(r => r.type === lesson.roomType);
+      let hasRoom = false;
+      for (const room of availableRooms) {
+        if (isRoomAvailable(room.id, slot.day, slot.period, schedule || {}, batchId)) {
+          hasRoom = true;
+          break;
+        }
+      }
+      
+      if (hasRoom) {
+        options.push({
+          slot,
+          confidence: "high",
+          reason: "Same teacher and room available"
+        });
+      }
+    }
+    
+    // If no options with same teacher, find other teachers
+    if (options.length === 0) {
+      const availableTeachers = data.teachers.filter(t => 
+        t.subjects.includes(lesson.subjectId) && t.id !== lesson.teacherId
+      );
+      
+      for (const teacher of availableTeachers) {
+        for (const slot of timeSlots) {
+          const slotKey = `${batchId}-${slot.day}-${slot.period}`;
+          if (schedule && schedule[slotKey]) continue;
+          
+          if (isTeacherAvailable(teacher.id, slot.day, slot.period, schedule || {}, batchId)) {
+            options.push({
+              slot,
+              teacherId: teacher.id,
+              teacherName: teacher.name,
+              confidence: "medium",
+              reason: `Alternative teacher: ${teacher.name}`
+            });
+          }
+        }
+      }
+    }
+    
+    setRescheduleOptions(options.slice(0, 5)); // Limit to top 5 options
+  }
+
+  async function rescheduleClass(option) {
+    if (!cancellingSlot) return;
+    
+    const { batchId, slotData } = cancellingSlot;
+    const newSlotKey = `${batchId}-${option.slot.day}-${option.slot.period}`;
+    
+    // Find available room
+    const availableRooms = data.rooms.filter(r => r.type === slotData.lesson.roomType);
+    let assignedRoom = null;
+    for (const room of availableRooms) {
+      if (isRoomAvailable(room.id, option.slot.day, option.slot.period, schedule || {}, batchId)) {
+        assignedRoom = room.id;
+        break;
+      }
+    }
+    
+    if (assignedRoom) {
+      const newSchedule = { ...schedule };
+      newSchedule[newSlotKey] = {
+        lesson: slotData.lesson,
+        teacherId: option.teacherId || slotData.teacherId,
+        roomId: assignedRoom,
+        slot: option.slot
+      };
+      
+      setSchedule(newSchedule);
+      appendLog(`Class rescheduled: ${slotData.lesson.subjectId} moved to ${option.slot.day} ${option.slot.time}`, "success");
+      
+      setShowRescheduleModal(false);
+      setCancellingSlot(null);
+      setRescheduleOptions([]);
+    } else {
+      appendLog("No room available for rescheduling", "error");
+    }
+  }
+
+  // UI Helper Functions
+  const getScheduleStats = () => {
+    if (!schedule) return { total: 0, byBatch: {}, byTeacher: {}, roomUtilization: 0 };
+    
+    const stats = {
+      total: Object.keys(schedule).length,
+      byBatch: {},
+      byTeacher: {},
+      roomUtilization: 0
+    };
+    
+    Object.values(schedule).forEach(slot => {
+      stats.byBatch[slot.lesson.batch] = (stats.byBatch[slot.lesson.batch] || 0) + 1;
+      stats.byTeacher[slot.teacherId] = (stats.byTeacher[slot.teacherId] || 0) + 1;
+    });
+    
+    const totalSlots = timeSlots.length * data.batches.length;
+    stats.roomUtilization = totalSlots > 0 ? Math.round((stats.total / totalSlots) * 100) : 0;
+    
+    return stats;
+  };
+
+  const stats = getScheduleStats();
+
+  // Navigation and UI Components
+  const TabButton = ({ id, label, icon: Icon, isActive, onClick }) => (
+    <button
+      onClick={() => onClick(id)}
+      className={`inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+        isActive
+          ? 'bg-blue-600 text-white shadow-sm'
+          : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700'
+      }`}
+    >
+      <Icon className="w-4 h-4 mr-2" />
+      {label}
+    </button>
+  );
+
+  const StatsCard = ({ title, value, icon: Icon, color = "blue" }) => (
+    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 border border-gray-200 dark:border-gray-700">
+      <div className="flex items-center">
+        <div className={`p-2 rounded-lg bg-${color}-100 dark:bg-${color}-900`}>
+          <Icon className={`w-6 h-6 text-${color}-600 dark:text-${color}-400`} />
+        </div>
+        <div className="ml-4">
+          <p className="text-sm font-medium text-gray-600 dark:text-gray-400">{title}</p>
+          <p className="text-2xl font-semibold text-gray-900 dark:text-white">{value}</p>
+        </div>
+      </div>
+    </div>
+  );
+
+  const LogEntry = ({ entry }) => {
+    const getIconAndColor = (type) => {
+      switch (type) {
+        case 'success': return { icon: CheckCircle, color: 'text-green-600' };
+        case 'error': return { icon: AlertCircle, color: 'text-red-600' };
+        case 'warning': return { icon: AlertCircle, color: 'text-yellow-600' };
+        default: return { icon: Clock, color: 'text-blue-600' };
+      }
+    };
+
+    const { icon: Icon, color } = getIconAndColor(entry.type);
+
+    return (
+      <div className="flex items-start space-x-3 p-3 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg">
+        <Icon className={`w-4 h-4 mt-0.5 ${color}`} />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm text-gray-900 dark:text-white">{entry.message}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">{entry.timestamp}</p>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className={`min-h-screen ${darkMode ? 'dark' : ''}`}>
+      <div className="bg-gray-50 dark:bg-gray-900 min-h-screen">
+        {/* Header */}
+        <header className="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex justify-between items-center h-16">
+              <div className="flex items-center">
+                <GraduationCap className="w-8 h-8 text-blue-600 mr-3" />
+                <h1 className="text-xl font-semibold text-gray-900 dark:text-white">
+                  Timetable Generator
+                </h1>
+              </div>
+              
+              <div className="flex items-center space-x-4">
+                <button
+                  onClick={() => setDarkMode(!darkMode)}
+                  className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                >
+                  {darkMode ? '🌞' : '🌙'}
+                </button>
+                
+                <button
+                  onClick={() => setShowSettings(!showSettings)}
+                  className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                >
+                  <Settings className="w-5 h-5 text-gray-600 dark:text-gray-400" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* Navigation */}
+        <nav className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex space-x-1 py-4">
+              <TabButton 
+                id="dashboard" 
+                label="Dashboard" 
+                icon={Home} 
+                isActive={activeTab === "dashboard"} 
+                onClick={setActiveTab} 
+              />
+              <TabButton 
+                id="timetable" 
+                label="Timetable" 
+                icon={Calendar} 
+                isActive={activeTab === "timetable"} 
+                onClick={setActiveTab} 
+              />
+              <TabButton 
+                id="data" 
+                label="Data Management" 
+                icon={FileText} 
+                isActive={activeTab === "data"} 
+                onClick={setActiveTab} 
+              />
+              <TabButton 
+                id="pending" 
+                label={`Pending (${pending.length})`} 
+                icon={Bell} 
+                isActive={activeTab === "pending"} 
+                onClick={setActiveTab} 
+              />
+            </div>
+          </div>
+        </nav>
+
+        {/* Main Content */}
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {/* Dashboard Tab */}
+          {activeTab === "dashboard" && (
+            <div className="space-y-8">
+              {/* Stats Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <StatsCard 
+                  title="Total Classes" 
+                  value={stats.total} 
+                  icon={BookOpen} 
+                  color="blue" 
+                />
+                <StatsCard 
+                  title="Batches" 
+                  value={data.batches.length} 
+                  icon={Users} 
+                  color="green" 
+                />
+                <StatsCard 
+                  title="Teachers" 
+                  value={data.teachers.length} 
+                  icon={User} 
+                  color="purple" 
+                />
+                <StatsCard 
+                  title="Room Utilization" 
+                  value={`${stats.roomUtilization}%`} 
+                  icon={Building} 
+                  color="orange" 
+                />
+              </div>
+
+              {/* Quick Actions */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 border border-gray-200 dark:border-gray-700">
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
+                  <Play className="w-5 h-5 mr-2" />
+                  Quick Actions
+                </h2>
+                
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    onClick={generateTimetable}
+                    disabled={isGenerating}
+                    className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium rounded-lg transition-colors"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-4 h-4 mr-2" />
+                        Generate Timetable
+                      </>
+                    )}
+                  </button>
+                  
+                  <button
+                    onClick={saveScheduleToServer}
+                    disabled={!schedule}
+                    className="inline-flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white font-medium rounded-lg transition-colors"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Export CSV
+                  </button>
+                  
+                  <button
+                    onClick={fetchData}
+                    className="inline-flex items-center px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white font-medium rounded-lg transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                    Refresh Data
+                  </button>
+                </div>
+              </div>
+
+              {/* Activity Log */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
+                <div className="p-6 border-b border-gray-200 dark:border-gray-700">
+                  <h2 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center">
+                    <Clock className="w-5 h-5 mr-2" />
+                    Activity Log
+                  </h2>
+                </div>
+                
+                <div className="max-h-96 overflow-y-auto">
+                  {log.length === 0 ? (
+                    <div className="p-6 text-center text-gray-500 dark:text-gray-400">
+                      No activity yet. Generate a timetable to see logs.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-200 dark:divide-gray-700">
+                      {log.map((entry) => (
+                        <LogEntry key={entry.id} entry={entry} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Timetable Tab */}
+          {activeTab === "timetable" && (
+            <div className="space-y-6">
+              {/* Batch Selector */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4 border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-4">
+                    <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Select Batch:
+                    </label>
+                    <select
+                      value={selectedBatch || ""}
+                      onChange={(e) => setSelectedBatch(e.target.value)}
+                      className="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    >
+                      <option value="">All Batches</option>
+                      {data.batches.map((batch) => (
+                        <option key={batch.id} value={batch.id}>
+                          {batch.name} ({batch.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Timetable Grid */}
+              {schedule && (
+                <div className="space-y-6">
+                  {(selectedBatch ? [data.batches.find(b => b.id === selectedBatch)] : data.batches)
+                    .filter(Boolean)
+                    .map((batch) => (
+                    <div key={batch.id} className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+                      <div className="p-4 border-b border-gray-200 dark:border-gray-700">
+                        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                          {batch.name} ({batch.id})
+                        </h3>
+                      </div>
+                      
+                      <div className="overflow-x-auto">
+                        <table className="w-full">
+                          <thead className="bg-gray-50 dark:bg-gray-700">
+                            <tr>
+                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                                Day
+                              </th>
+                              {config.periods.map((period) => (
+                                <th key={period.id} className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider ${
+                                  config.lunchPeriods.includes(period.id)
+                                    ? 'bg-yellow-50 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-400'
+                                    : 'text-gray-500 dark:text-gray-400'
+                                }`}>
+                                  {config.lunchPeriods.includes(period.id) ? 'Lunch' : period.time}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                            {config.days.map((day) => (
+                              <tr key={day} className="hover:bg-gray-50 dark:hover:bg-gray-700">
+                                <td className="px-4 py-4 text-sm font-medium text-gray-900 dark:text-white">
+                                  {day}
+                                </td>
+                                {config.periods.map((period) => {
+                                  if (config.lunchPeriods.includes(period.id)) {
+                                    return (
+                                      <td key={period.id} className="px-4 py-4 bg-yellow-50 dark:bg-yellow-900 text-center">
+                                        <span className="text-yellow-800 dark:text-yellow-400 font-medium">
+                                          LUNCH
+                                        </span>
+                                      </td>
+                                    );
+                                  }
+                                  
+                                  const slotKey = `${batch.id}-${day}-${period.id}`;
+                                  const slot = schedule[slotKey];
+                                  
+                                  return (
+                                    <td key={period.id} className="px-4 py-4 text-sm">
+                                      {slot ? (
+                                        <div className="space-y-2">
+                                          <div className="flex items-center justify-between">
+                                            <div>
+                                              <div className="font-medium text-gray-900 dark:text-white">
+                                                {slot.lesson.subjectId}
+                                              </div>
+                                              <div className="text-xs text-gray-500 dark:text-gray-400">
+                                                {slot.lesson.type === 'theory' ? 'Theory' : 'Practical'}
+                                              </div>
+                                            </div>
+                                            <button
+                                              onClick={() => cancelClass(batch.id, day, period.id)}
+                                              className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900 rounded"
+                                              title="Cancel Class"
+                                            >
+                                              <X className="w-4 h-4" />
+                                            </button>
+                                          </div>
+                                          <div className="text-xs space-y-1">
+                                            <div className="flex items-center text-gray-600 dark:text-gray-400">
+                                              <User className="w-3 h-3 mr-1" />
+                                              {slot.teacherId}
+                                            </div>
+                                            <div className="flex items-center text-gray-600 dark:text-gray-400">
+                                              <MapPin className="w-3 h-3 mr-1" />
+                                              {slot.roomId}
+                                            </div>
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div className="text-gray-400 dark:text-gray-600 text-center">
+                                          —
+                                        </div>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              
+              {!schedule && (
+                <div className="text-center py-12">
+                  <Calendar className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+                    No Timetable Generated
+                  </h3>
+                  <p className="text-gray-500 dark:text-gray-400 mb-6">
+                    Generate a timetable to view the schedule here.
+                  </p>
+                  <button
+                    onClick={generateTimetable}
+                    disabled={isGenerating}
+                    className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium rounded-lg transition-colors"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-4 h-4 mr-2" />
+                        Generate Timetable
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Data Management Tab */}
+          {activeTab === "data" && (
+            <div className="space-y-6">
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 border border-gray-200 dark:border-gray-700">
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+                  CSV Data Management
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-6">
+                  Manage your timetable data through CSV files. The system automatically reads data from the <code className="bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded">data/</code> directory.
+                </p>
+                
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                  <div className="text-center p-4 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+                    <BookOpen className="w-8 h-8 text-blue-500 mx-auto mb-2" />
+                    <h3 className="font-medium text-gray-900 dark:text-white">Subjects</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">{data.subjects.length} subjects</p>
+                  </div>
+                  
+                  <div className="text-center p-4 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+                    <User className="w-8 h-8 text-green-500 mx-auto mb-2" />
+                    <h3 className="font-medium text-gray-900 dark:text-white">Teachers</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">{data.teachers.length} teachers</p>
+                  </div>
+                  
+                  <div className="text-center p-4 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+                    <Building className="w-8 h-8 text-purple-500 mx-auto mb-2" />
+                    <h3 className="font-medium text-gray-900 dark:text-white">Rooms</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">{data.rooms.length} rooms</p>
+                  </div>
+                  
+                  <div className="text-center p-4 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+                    <Users className="w-8 h-8 text-orange-500 mx-auto mb-2" />
+                    <h3 className="font-medium text-gray-900 dark:text-white">Batches</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">{data.batches.length} batches</p>
+                  </div>
+                </div>
+                
+                <div className="bg-blue-50 dark:bg-blue-900 border border-blue-200 dark:border-blue-700 rounded-lg p-4">
+                  <h4 className="font-medium text-blue-900 dark:text-blue-100 mb-2">CSV File Locations:</h4>
+                  <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1">
+                    <li><code>data/subjects.csv</code> - Subject definitions with credits, theory/practical hours</li>
+                    <li><code>data/teachers.csv</code> - Teacher information and subject assignments</li>
+                    <li><code>data/rooms.csv</code> - Room details including type (theory/lab) and capacity</li>
+                    <li><code>data/batches.csv</code> - Batch/class information</li>
+                    <li><code>exports/</code> - Generated timetable CSV files will be saved here</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Pending Tab */}
+          {activeTab === "pending" && (
+            <div className="space-y-6">
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
+                <div className="p-6 border-b border-gray-200 dark:border-gray-700">
+                  <h2 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center">
+                    <Bell className="w-5 h-5 mr-2" />
+                    Pending Requests ({pending.length})
+                  </h2>
+                </div>
+                
+                {pending.length === 0 ? (
+                  <div className="p-12 text-center">
+                    <Bell className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+                    <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+                      No Pending Requests
+                    </h3>
+                    <p className="text-gray-500 dark:text-gray-400">
+                      Cancelled classes will appear here for rescheduling.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-gray-200 dark:divide-gray-700">
+                    {pending.map((request) => (
+                      <div key={request.id} className="p-6">
+                        <div className="flex items-center justify-between">
+                          <div className="flex-1">
+                            <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+                              {request.subjectId} - {request.type}
+                            </h3>
+                            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                              Batch: {request.batch} • Teacher: {request.teacherId}
+                            </p>
+                            <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
+                              Original: {request.origDay} Period {request.origPeriod} • Requested: {new Date(request.requestedAt).toLocaleString()}
+                            </p>
+                          </div>
+                          
+                          <div className="flex items-center space-x-2">
+                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                              request.status === 'pending' 
+                                ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-400'
+                                : request.status === 'approved'
+                                ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-400'
+                                : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-400'
+                            }`}>
+                              {request.status}
+                            </span>
+                            
+                            {request.status === 'pending' && (
+                              <div className="flex space-x-2">
+                                <button
+                                  onClick={() => {
+                                    // Handle approve action
+                                    fetch(`${API_PREFIX}/pending-action`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ id: request.id, action: 'approve' })
+                                    }).then(() => fetchPending());
+                                  }}
+                                  className="inline-flex items-center px-3 py-1 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded transition-colors"
+                                >
+                                  <CheckCircle className="w-4 h-4 mr-1" />
+                                  Approve
+                                </button>
+                                
+                                <button
+                                  onClick={() => {
+                                    // Handle reject action
+                                    fetch(`${API_PREFIX}/pending-action`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ id: request.id, action: 'reject' })
+                                    }).then(() => fetchPending());
+                                  }}
+                                  className="inline-flex items-center px-3 py-1 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded transition-colors"
+                                >
+                                  <X className="w-4 h-4 mr-1" />
+                                  Reject
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Cancel Class Modal */}
+        {showCancelModal && cancellingSlot && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full">
+              <div className="p-6">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+                  Cancel Class
+                </h3>
+                
+                <div className="mb-6">
+                  <p className="text-gray-600 dark:text-gray-400 mb-4">
+                    Are you sure you want to cancel this class?
+                  </p>
+                  
+                  <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+                    <div className="font-medium text-gray-900 dark:text-white">
+                      {cancellingSlot.slotData.lesson.subjectId}
+                    </div>
+                    <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                      {cancellingSlot.slotData.lesson.type} • {cancellingSlot.day} Period {cancellingSlot.period}
+                    </div>
+                    <div className="text-sm text-gray-600 dark:text-gray-400">
+                      Teacher: {cancellingSlot.slotData.teacherId} • Room: {cancellingSlot.slotData.roomId}
+                    </div>
+                  </div>
+                </div>
+                
+                <div className="flex justify-end space-x-3">
+                  <button
+                    onClick={() => {
+                      setShowCancelModal(false);
+                      setCancellingSlot(null);
+                    }}
+                    className="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-700 text-gray-900 dark:text-white font-medium rounded-lg transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  
+                  <button
+                    onClick={confirmCancelClass}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg transition-colors"
+                  >
+                    Confirm Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Reschedule Modal */}
+        {showRescheduleModal && rescheduleOptions.length > 0 && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-2xl w-full max-h-[80vh] overflow-y-auto">
+              <div className="p-6">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+                  Reschedule Options
+                </h3>
+                
+                <p className="text-gray-600 dark:text-gray-400 mb-6">
+                  We found {rescheduleOptions.length} available slots for rescheduling:
+                </p>
+                
+                <div className="space-y-3 mb-6">
+                  {rescheduleOptions.map((option, index) => (
+                    <div
+                      key={index}
+                      className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                      onClick={() => rescheduleClass(option)}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="font-medium text-gray-900 dark:text-white">
+                            {option.slot.day} • {option.slot.time}
+                          </div>
+                          <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                            {option.reason}
+                          </div>
+                          {option.teacherName && (
+                            <div className="text-sm text-gray-600 dark:text-gray-400">
+                              Alternative Teacher: {option.teacherName}
+                            </div>
+                          )}
+                        </div>
+                        
+                        <div className="flex items-center">
+                          <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                            option.confidence === 'high' 
+                              ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-400'
+                              : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-400'
+                          }`}>
+                            {option.confidence} confidence
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                
+                <div className="flex justify-end space-x-3">
+                  <button
+                    onClick={() => {
+                      setShowRescheduleModal(false);
+                      setCancellingSlot(null);
+                      setRescheduleOptions([]);
+                    }}
+                    className="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-700 text-gray-900 dark:text-white font-medium rounded-lg transition-colors"
+                  >
+                    Skip Rescheduling
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

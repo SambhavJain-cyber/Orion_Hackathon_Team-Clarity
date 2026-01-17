@@ -1,0 +1,205 @@
+# Advanced Timetable Generator
+
+A comprehensive web-based timetable generator with modern UI/UX, CSV data management, and live scheduling capabilities.
+
+## Features
+
+### 🎯 Core Features
+- **Intelligent Scheduling Algorithm** - Considers all constraints including teacher availability, room conflicts, and lab requirements
+- **CSV Data Management** - Import/export data through CSV files
+- **Live Timetable Management** - Cancel classes and get intelligent rescheduling suggestions
+- **Modern UI/UX** - Clean, responsive interface with dark mode support
+- **Multi-batch Support** - Generate timetables for multiple batches simultaneously
+
+### 📊 Smart Scheduling Constraints
+1. **High-credit subjects prioritized in morning slots** (configurable threshold)
+2. **No class clashes** - prevents double-booking of teachers and rooms
+3. **Maximum classroom efficiency** - optimal room utilization
+4. **Teacher break management** - limits consecutive classes per teacher
+5. **Lab session efficiency** - proper lab room allocation
+6. **Fixed teacher assignments** - maintains teacher-subject consistency
+7. **Lunch break management** - flexible lunch timing for different batches
+
+### 🔄 Live Management Features
+- **Class Cancellation** - Cancel classes with one click
+- **Intelligent Rescheduling** - Automatic suggestions for cancelled classes
+- **Pending Queue Management** - Track and approve rescheduling requests
+- **Real-time Updates** - Live activity log and notifications
+
+## Quick Start
+
+### Prerequisites
+- Node.js (v16 or higher)
+- npm or yarn
+
+### Installation
+```bash
+# Clone or navigate to the project directory
+cd timetable3
+
+# Install dependencies
+npm install
+
+# Start the backend server
+npm run start-server
+
+# In a new terminal, start the frontend
+npm run dev
+```
+
+### Access the Application
+- **Frontend**: http://localhost:5174 (or the port shown in terminal)
+- **Backend API**: http://localhost:3001
+
+## Data Management
+
+### CSV File Structure
+
+#### 📚 Subjects (`data/subjects.csv`)
+```csv
+id,name,theory,practical,credits,fixedTeacher,hasLab,weeklyWeeks
+DSA,Data Structures & Algorithms,3,2,4,Dr.Chavan,true,15
+MATHS,Engineering Mathematics-II,4,0,4,Dr.Sharma,false,15
+```
+
+#### 👨‍🏫 Teachers (`data/teachers.csv`)
+```csv
+id,name,subjects
+Dr.Chavan,Dr. Sachin Chavan,DSA
+Dr.Sharma,Dr. Priya Sharma,MATHS
+```
+
+#### 🏫 Rooms (`data/rooms.csv`)
+```csv
+id,name,type,capacity
+LR-12,Lecture Room 12,theory,60
+DSA-LAB,DSA Laboratory,lab,30
+```
+
+#### 👥 Batches (`data/batches.csv`)
+```csv
+id,name
+CSA,BTech CS - A
+CSB,BTech CS - B
+```
+
+### Updating Data
+1. Edit the CSV files in the `data/` directory
+2. Click "Refresh Data" in the application
+3. Generate a new timetable to apply changes
+
+## Usage Guide
+
+### 1. Dashboard
+- View statistics and system overview
+- Quick actions for timetable generation
+- Activity log monitoring
+
+### 2. Generate Timetable
+1. Ensure your CSV data is properly configured
+2. Click "Generate Timetable" on the dashboard
+3. View the generated schedule in the Timetable tab
+4. Export to CSV files as needed
+
+### 3. Live Management
+- **Cancel a Class**: Click the X button on any scheduled class
+- **Reschedule**: Choose from intelligent suggestions after cancellation
+- **Manage Pending**: Review and approve rescheduling requests
+
+### 4. Export Options
+- **Download CSV**: Direct download to your computer
+- **Save to Server**: Save and export server-side CSVs to `exports/` directory
+
+## Configuration
+
+### Time Periods
+Default periods (9 AM - 5 PM with lunch breaks):
+```javascript
+periods: [
+  { id: 1, time: "09:00-10:00" },
+  { id: 2, time: "10:00-11:00" },
+  { id: 3, time: "11:00-12:00" },
+  { id: 4, time: "12:00-13:00" }, // Lunch
+  { id: 5, time: "13:00-14:00" }, // Lunch
+  { id: 6, time: "14:00-15:00" },
+  { id: 7, time: "15:00-16:00" },
+  { id: 8, time: "16:00-17:00" }
+]
+```
+
+### Scheduling Parameters
+- **Days**: Mon-Sat (configurable)
+- **Lunch Periods**: Periods 4-5 (12:00-2:00 PM)
+- **Max Consecutive Classes**: 2 per teacher
+- **Morning Priority Credits**: 3+ credit subjects preferred in morning
+
+## File Structure
+
+```
+timetable3/
+├── src/
+│   ├── TimetableApp.jsx    # Main React application
+│   ├── main.jsx           # React entry point
+│   └── index.css          # Styles with Tailwind
+├── data/                  # CSV data files
+│   ├── subjects.csv
+│   ├── teachers.csv
+│   ├── rooms.csv
+│   ├── batches.csv
+│   └── pending.csv
+├── exports/               # Generated timetable exports
+├── server.js              # Node.js backend
+├── package.json
+└── README.md
+```
+
+## API Endpoints
+
+- `GET /api/data` - Fetch all CSV data
+- `GET /api/pending` - Get pending rescheduling requests
+- `POST /api/pending` - Create new pending request
+- `POST /api/pending-action` - Approve/reject pending requests
+- `POST /api/save-schedule` - Save timetable and export CSVs
+- `GET /api/schedule` - Get saved timetable
+
+## Troubleshooting
+
+### Common Issues
+
+**Port in use errors**:
+- Frontend will automatically try the next available port
+- Backend runs on port 3001 by default
+
+**CSV data not loading**:
+- Check file format and headers match exactly
+- Ensure no extra commas or special characters
+- Click "Refresh Data" after making changes
+
+**Timetable generation fails**:
+- Verify all subjects have assigned teachers
+- Check that enough rooms are available for lab sessions
+- Ensure teacher availability isn't over-constrained
+
+**Export not working**:
+- For local downloads, check browser's download settings
+- For server exports, check the `exports/` directory
+
+### Development
+
+To modify the scheduling algorithm:
+1. Edit the `generateTimetable()` function in `TimetableApp.jsx`
+2. Adjust constraint weights and priorities as needed
+3. Test with your specific data requirements
+
+## Contributing
+
+This application is designed to be easily customizable for different educational institutions. Key extension points:
+
+- **Scheduling Algorithm**: Modify constraint weights and priorities
+- **UI Components**: Add new tabs or features
+- **Data Import**: Add support for other data formats
+- **Notifications**: Integrate email/SMS for teacher notifications
+
+## License
+
+Open source - feel free to modify and use for your institution's needs.

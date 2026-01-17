@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { 
+  margin: 0; 
+  font-family: Inter, system-ui, Arial, sans-serif; 
+  background: #f6f7fb; 
+  color: #111827; 
+}
+
+button { cursor: pointer; }
+
+/* Custom styles for the timetable */
+.timetable-cell {
+  @apply border border-gray-200 p-2 text-sm min-h-[80px] align-top;
+}
+
+.timetable-cell:hover {
+  @apply bg-gray-50;
+}
+
+.dark .timetable-cell {
+  @apply border-gray-700 bg-gray-800;
+}
+
+.dark .timetable-cell:hover {
+  @apply bg-gray-700;
+}

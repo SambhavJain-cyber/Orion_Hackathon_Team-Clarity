@@ -1,0 +1,6 @@
+id,batch,subjectId,type,teacherId,status,requestedAt,origDay,origPeriod
+P_1759060010365,CSB,DSA,theory,Dr.Chavan,approved,2025-09-28T11:46:50.365Z,Tue,2
+P_1759061244970,CSA,DSA,practical,Dr.Chavan,rejected,2025-09-28T12:07:24.970Z,Mon,1
+P_1759081350295,CSA,BEEE,practical,Dr.Kumar,approved,2025-09-28T17:42:30.295Z,Mon,2
+P_1759093944857,CSA,DCCA,theory,Dr.Inje,pending,2025-09-28T21:12:24.857Z,Mon,3
+P_1759122777332,CSA,BEEE,practical,Dr.Kumar,pending,2025-09-29T05:12:57.332Z,Mon,2
