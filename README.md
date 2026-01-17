@@ -52,6 +52,16 @@ npm run dev
 - **Frontend**: http://localhost:5174 (or the port shown in terminal)
 - **Backend API**: http://localhost:3001
 
+### 🚀 Deploying to GitHub Pages
+This repository is pre-configured with an automated GitHub Pages workflow:
+
+1. Push to `main` (or run the workflow manually) to trigger the pipeline defined in `.github/workflows/deploy.yml`.
+2. The action installs dependencies, runs `npm run build`, and publishes the `dist/` output to GitHub Pages.
+3. In the repository settings (`Settings → Pages`), set the source to **GitHub Actions** if it isn’t already.
+4. Your live site will be available at `https://<your-username>.github.io/Orion_Hackathon_Team-Clarity/` once the workflow succeeds.
+
+> ℹ️ The Express backend (`server.js`) cannot run on GitHub Pages. Deploy it separately (Render, Railway, etc.) and update the frontend API base URL if you need live data. For quick demos, the static build will still show the UI, but data-dependent features require the API to be reachable.
+
 ## Data Management
 
 ### CSV File Structure
